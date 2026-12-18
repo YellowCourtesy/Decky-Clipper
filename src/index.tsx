@@ -2,6 +2,8 @@ import {
   ButtonItem,
   PanelSection,
   ToggleField,
+  DropdownItem,
+  SliderField,
   staticClasses,
   Navigation,
   Router,
@@ -19,6 +21,86 @@ const startRecord = callable<[string, boolean], void>("start_record");
 const stopRecord = callable("stop_record");
 const checkRecordingState = callable<[], boolean>("is_recording");
 const listFiles = callable<[], string[]>("list_files");
+
+type Settings = {
+  encoder: string;
+  rate_control: string;
+  bitrate: number;
+  qp: number;
+};
+type Encoder = { name: string; label: string; available: boolean };
+
+const getSettings = callable<[], Settings>("get_settings");
+const setSettings = callable<[Partial<Settings>], Settings>("set_settings");
+const listEncoders = callable<[], Encoder[]>("list_encoders");
+
+const RATE_CONTROLS = [
+  { data: "vbr", label: "VBR (variable bitrate)" },
+  { data: "cbr", label: "CBR (constant bitrate)" },
+  { data: "cqp", label: "CQP (constant quality)" },
+];
+
+function EncoderSettings() {
+  const [settings, setLocal] = useState<Settings | null>(null);
+  const [encoders, setEncoders] = useState<Encoder[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      setLocal(await getSettings());
+      setEncoders(await listEncoders());
+    })();
+  }, []);
+
+  const update = async (change: Partial<Settings>) => {
+    if (settings) setLocal({ ...settings, ...change });
+    setLocal(await setSettings(change));
+  };
+
+  if (!settings) return null;
+
+  const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true }])
+    .map((e) => ({ data: e.name, label: e.available ? e.label : `${e.label} (not available)` }));
+
+  return (
+    <PanelSection title="Encoding">
+      <DropdownItem
+        label="Video encoder"
+        rgOptions={encoderOptions}
+        selectedOption={settings.encoder}
+        onChange={(o) => update({ encoder: o.data })}
+      />
+      <DropdownItem
+        label="Rate control"
+        rgOptions={RATE_CONTROLS}
+        selectedOption={settings.rate_control}
+        onChange={(o) => update({ rate_control: o.data })}
+      />
+      {settings.rate_control === "cqp" ? (
+        <SliderField
+          label="Quantizer (QP)"
+          description="Lower is higher quality and bigger files"
+          value={settings.qp}
+          min={0}
+          max={51}
+          step={1}
+          showValue
+          onChange={(v) => update({ qp: v })}
+        />
+      ) : (
+        <SliderField
+          label="Bitrate (kbps)"
+          description="0 lets the encoder choose"
+          value={settings.bitrate}
+          min={0}
+          max={50000}
+          step={500}
+          showValue
+          onChange={(v) => update({ bitrate: v })}
+        />
+      )}
+    </PanelSection>
+  );
+}
 
 function Content() {
   const [isRecording, setIsRecording] = useState(false);
@@ -71,6 +153,7 @@ function Content() {
   };
 
   return (
+    <>
     <PanelSection>
       <div ref={focusRef}>
         <ButtonItem
@@ -99,6 +182,8 @@ function Content() {
         </ButtonItem>
       ))}
     </PanelSection>
+    <EncoderSettings />
+    </>
   );
 }
 

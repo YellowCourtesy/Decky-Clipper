@@ -1,0 +1,53 @@
+name: Build Testing
+
+on:
+  push:
+    branches:
+      - Testing
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: Install pnpm
+        run: npm install -g pnpm
+
+      - name: Install dependencies
+        run: pnpm i
+
+      - name: Install Decky CLI
+        run: |
+          mkdir -p cli
+          curl -fsSL -o cli/decky https://github.com/SteamDeckHomebrew/cli/releases/latest/download/decky-linux-x86_64
+          chmod +x cli/decky
+
+      - name: Build plugin
+        run: cli/decky plugin build "$(pwd)"
+
+      - name: Check bundled VA-API plugin
+        run: |
+          unzip -l out/Decky-Clipper.zip | grep -E "libgstva\.so" || { echo "libgstva.so missing from the zip"; exit 1; }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Decky-Clipper-testing
+          path: out/Decky-Clipper.zip
+
+      - name: Publish rolling pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete testing-build --yes --cleanup-tag || true
+          gh release create testing-build out/Decky-Clipper.zip \
+            --prerelease \
+            --target "${{ github.sha }}" \
+            --title "Testing build" \
+            --notes "Automatic build of the Testing branch at ${{ github.sha }}."
