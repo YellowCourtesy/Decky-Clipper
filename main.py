@@ -38,7 +38,10 @@ class Plugin:
     "qp": 23,       # used only with cqp
     "framerate": 60,
     "mic_separate_track": False,  # True: microphone goes to its own audio track
+    "audio_bitrate": 128,  # kbps, Opus
   }
+  # Paris's list; opusenc "bitrate" is in bit/s, range 4000-650000 (gst-plugins-base ext/opus/gstopusenc.c)
+  AUDIO_BITRATES = (64, 96, 128, 160, 192, 224, 256, 288, 320)
 
 
   def _bundled_plugin_path(self) -> str:
@@ -71,6 +74,8 @@ class Plugin:
       current["bitrate"] = max(0, min(200000, int(settings["bitrate"])))
     if settings.get("framerate") in Plugin.FRAMERATES:
       current["framerate"] = settings["framerate"]
+    if settings.get("audio_bitrate") in Plugin.AUDIO_BITRATES:
+      current["audio_bitrate"] = settings["audio_bitrate"]
     if "mic_separate_track" in settings:
       current["mic_separate_track"] = bool(settings["mic_separate_track"])
     if "qp" in settings:
@@ -149,14 +154,17 @@ class Plugin:
     settings = await self.get_settings()
     envprefix, videopipeline = self._video_pipeline(settings)
     gstreamer = f"{envprefix}gst-launch-1.0 -ve "
+    opus_bps = settings["audio_bitrate"] * 1000
     audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
     if microphone and settings["mic_separate_track"]:
       # Second audio track: the mic gets its own Opus encoder instead of going through the mixer.
       # audioconvert/audioresample (gst-plugins-base) turn the PipeWire format into one opusenc accepts.
-      audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! opusenc ! mux. "
+      audiosource = audiosource + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! opusenc bitrate={opus_bps} ! mux. "
     elif microphone:
       audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
-    audioencode = "audiomixer name=mixer ! opusenc ! mux. "
+    # Force stereo after the mixer: without it the mixer negotiated channels=1 and every file was mono
+    # (audiomixer src caps "channels=(int)1" in Paris's 16.11 plugin log)
+    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! opusenc bitrate={opus_bps} ! mux. "
     filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{app_name}.mkv"
     filepath = f"{decky.HOME}/Videos/{filename}"
     filecreation = f"matroskamux name=mux ! filesink 'location={filepath}'"

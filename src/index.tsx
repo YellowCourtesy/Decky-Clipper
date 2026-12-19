@@ -29,6 +29,7 @@ type Settings = {
   qp: number;
   framerate: number;
   mic_separate_track: boolean;
+  audio_bitrate: number;
 };
 type Encoder = { name: string; label: string; available: boolean; beta: boolean };
 
@@ -41,6 +42,8 @@ const RATE_CONTROLS = [
   { data: "vbr", label: "VBR (variable bitrate)" },
   { data: "cbr", label: "CBR (constant bitrate)" },
 ];
+
+const AUDIO_BITRATES = [64, 96, 128, 160, 192, 224, 256, 288, 320].map((b) => ({ data: b, label: `${b} kbps` }));
 
 const FRAMERATES = [30, 40, 50, 60, 70, 80, 90].map((f) => ({ data: f, label: `${f} fps` }));
 
@@ -73,6 +76,12 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
         checked={settings.mic_separate_track}
         disabled={!useMicrophone}
         onChange={(v) => update({ mic_separate_track: v })}
+      />
+      <DropdownItem
+        label="Audio bitrate (Opus, stereo)"
+        rgOptions={AUDIO_BITRATES}
+        selectedOption={settings.audio_bitrate}
+        onChange={(o) => update({ audio_bitrate: o.data })}
       />
       <DropdownItem
         label="Video encoder"
