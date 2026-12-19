@@ -14,7 +14,7 @@ import {
   callable,
   definePlugin,
 } from "@decky/api"
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FaCameraRetro } from "react-icons/fa";
 
 const startRecord = callable<[string, boolean], void>("start_record");
@@ -31,14 +31,27 @@ type Settings = {
   mic_separate_track: boolean;
   audio_bitrate: number;
   audio_codec: string;
+  opus_rate_control: string;
+  aac_rate_control: string;
+  aac_vbr_level: number;
 };
-type AudioCodec = { name: string; label: string; available: boolean; bitrate: boolean };
+type AudioRateControl = { name: string; label: string; bitrate: boolean };
+type AudioCodec = {
+  name: string;
+  label: string;
+  available: boolean;
+  element: string | null;
+  bitrate: boolean;
+  rate_controls: AudioRateControl[];
+};
 type Encoder = { name: string; label: string; available: boolean; beta: boolean };
+type VbrLevel = { level: number; label: string };
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSettings = callable<[Partial<Settings>], Settings>("set_settings");
 const listEncoders = callable<[], Encoder[]>("list_encoders");
 const listAudioCodecs = callable<[], AudioCodec[]>("list_audio_codecs");
+const listAacVbrLevels = callable<[], VbrLevel[]>("list_aac_vbr_levels");
 
 const RATE_CONTROLS = [
   { data: "cqp", label: "CQP (constant quality)" },
@@ -50,16 +63,41 @@ const AUDIO_BITRATES = [64, 96, 128, 160, 192, 224, 256, 288, 320].map((b) => ({
 
 const FRAMERATES = [30, 40, 50, 60, 70, 80, 90].map((f) => ({ data: f, label: `${f} fps` }));
 
-function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
+// Collapsible section header, same style as the old "Recording settings" button
+function SectionButton({ title, open, onClick }: { title: string; open: boolean; onClick: () => void }) {
+  return (
+    <ButtonItem layout="below" bottomSeparator={open ? "none" : "standard"} onClick={onClick}>
+      {open ? `Hide ${title.toLowerCase()} ▲` : `${title} ▼`}
+    </ButtonItem>
+  );
+}
+
+function SettingsSections({
+  useMicrophone,
+  setUseMicrophone,
+  showAudio,
+  setShowAudio,
+  showVideo,
+  setShowVideo,
+}: {
+  useMicrophone: boolean;
+  setUseMicrophone: (v: boolean) => void;
+  showAudio: boolean;
+  setShowAudio: (v: boolean) => void;
+  showVideo: boolean;
+  setShowVideo: (v: boolean) => void;
+}) {
   const [settings, setLocal] = useState<Settings | null>(null);
   const [encoders, setEncoders] = useState<Encoder[]>([]);
   const [audioCodecs, setAudioCodecs] = useState<AudioCodec[]>([]);
+  const [vbrLevels, setVbrLevels] = useState<VbrLevel[]>([]);
 
   useEffect(() => {
     (async () => {
       setLocal(await getSettings());
       setEncoders(await listEncoders());
       setAudioCodecs(await listAudioCodecs());
+      setVbrLevels(await listAacVbrLevels());
     })();
   }, []);
 
@@ -68,17 +106,38 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
     setLocal(await setSettings(change));
   };
 
-  if (!settings) return null;
+  const sections = (audio: ReactNode, video: ReactNode) => (
+    <>
+      <SectionButton title="Audio settings" open={showAudio} onClick={() => setShowAudio(!showAudio)} />
+      {showAudio && audio}
+      <SectionButton title="Video settings" open={showVideo} onClick={() => setShowVideo(!showVideo)} />
+      {showVideo && video}
+    </>
+  );
 
-  const audioCodecOptions = (audioCodecs.length ? audioCodecs : [{ name: settings.audio_codec, label: settings.audio_codec, available: true, bitrate: true }])
+  const micToggle = <ToggleField label="Record microphone" checked={useMicrophone} onChange={setUseMicrophone} />;
+  if (!settings) return sections(micToggle, null);
+
+  const audioCodecOptions = (audioCodecs.length ? audioCodecs : [{ name: settings.audio_codec, label: settings.audio_codec, available: true }])
     .map((c) => ({ data: c.name, label: c.available ? c.label : `${c.label} (not available)` }));
-  const audioHasBitrate = audioCodecs.find((c) => c.name === settings.audio_codec)?.bitrate ?? settings.audio_codec !== "flac";
+  // An unavailable codec records as Opus (main.py _audio_encoder), so show Opus's options for it
+  const codecInfo = audioCodecs.find((c) => c.name === settings.audio_codec);
+  const activeCodec = codecInfo && !codecInfo.available ? audioCodecs.find((c) => c.name === "opus") : codecInfo;
+  const activeName = activeCodec?.name ?? settings.audio_codec;
+  const rateControls = activeCodec?.rate_controls ?? [];
+  const rateKey = activeName === "aac" ? "aac_rate_control" : "opus_rate_control";
+  const savedRate = activeName === "aac" ? settings.aac_rate_control : activeName === "opus" ? settings.opus_rate_control : "";
+  // Same fallback as main.py: a saved value the encoder doesn't have means its first option
+  const currentRate = rateControls.find((r) => r.name === savedRate) ?? rateControls[0];
+  const audioHasBitrate = (activeCodec?.bitrate ?? settings.audio_codec !== "flac") && (currentRate?.bitrate ?? true);
+  const showVbrLevel = activeCodec?.element === "fdkaacenc" && currentRate?.name === "vbr";
 
   const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true, beta: false }])
     .map((e) => ({ data: e.name, label: !e.available ? `${e.label} (not available)` : e.beta ? `${e.label} (Beta)` : e.label }));
 
-  return (
+  const audio = (
     <>
+      {micToggle}
       <ToggleField
         label="Microphone on separate audio track"
         description="Track 1: game audio, track 2: microphone"
@@ -92,6 +151,23 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
         selectedOption={settings.audio_codec}
         onChange={(o) => update({ audio_codec: o.data })}
       />
+      {rateControls.length > 0 && currentRate && (
+        <DropdownItem
+          label="Audio rate control"
+          rgOptions={rateControls.map((r) => ({ data: r.name, label: r.label }))}
+          selectedOption={currentRate.name}
+          disabled={rateControls.length < 2}
+          onChange={(o) => update({ [rateKey]: o.data } as Partial<Settings>)}
+        />
+      )}
+      {showVbrLevel && (
+        <DropdownItem
+          label="AAC VBR level (stereo)"
+          rgOptions={vbrLevels.map((l) => ({ data: l.level, label: l.label }))}
+          selectedOption={settings.aac_vbr_level}
+          onChange={(o) => update({ aac_vbr_level: o.data })}
+        />
+      )}
       {audioHasBitrate && (
         <DropdownItem
           label="Audio bitrate (stereo)"
@@ -100,6 +176,11 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
           onChange={(o) => update({ audio_bitrate: o.data })}
         />
       )}
+    </>
+  );
+
+  const video = (
+    <>
       <DropdownItem
         label="Video encoder"
         rgOptions={encoderOptions}
@@ -143,19 +224,23 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
       )}
     </>
   );
+
+  return sections(audio, video);
 }
 
 // Kept outside the component: the side panel content is unmounted and mounted again when a
 // dropdown's popup opens and closes, which reset component state (settings section closed,
 // microphone toggle off). Module variables live as long as the plugin is loaded.
-const panelState = { useMicrophone: false, showSettings: false };
+const panelState = { useMicrophone: false, showAudio: false, showVideo: false };
 
 function Content() {
   const [isRecording, setIsRecording] = useState(false);
   const [useMicrophone, setUseMicrophoneState] = useState(panelState.useMicrophone);
-  const [showSettings, setShowSettingsState] = useState(panelState.showSettings);
+  const [showAudio, setShowAudioState] = useState(panelState.showAudio);
+  const [showVideo, setShowVideoState] = useState(panelState.showVideo);
   const setUseMicrophone = (v: boolean) => { panelState.useMicrophone = v; setUseMicrophoneState(v); };
-  const setShowSettings = (v: boolean) => { panelState.showSettings = v; setShowSettingsState(v); };
+  const setShowAudio = (v: boolean) => { panelState.showAudio = v; setShowAudioState(v); };
+  const setShowVideo = (v: boolean) => { panelState.showVideo = v; setShowVideoState(v); };
   const [files, setFiles] = useState<string[]>([]);
   // const files = ["testfile.mkv"];
   const focusRef = useRef<HTMLDivElement>(null);
@@ -179,9 +264,9 @@ function Content() {
       setIsRecording(await checkRecordingState());
       setFiles(await listFiles());
     })();
-    // Only jump to "Start recording" when the settings section is closed, so returning from a
+    // Only jump to "Start recording" when both settings sections are closed, so returning from a
     // dropdown doesn't move focus away from the settings
-    if (!panelState.showSettings) {
+    if (!panelState.showAudio && !panelState.showVideo) {
       focusRef.current?.querySelector<HTMLElement>('button, [role="button"], [tabindex="0"]')?.focus();
     }
   }, []);
@@ -219,24 +304,14 @@ function Content() {
         </ButtonItem>
       </div>
 
-      <ButtonItem
-        layout="below"
-        bottomSeparator={showSettings ? "none" : "standard"}
-        onClick={() => setShowSettings(!showSettings)}
-      >
-        {showSettings ? "Hide recording settings ▲" : "Recording settings ▼"}
-      </ButtonItem>
-
-      {showSettings && (
-        <>
-          <ToggleField
-            label="Record microphone"
-            checked={useMicrophone}
-            onChange={setUseMicrophone}
-          />
-          <EncoderSettings useMicrophone={useMicrophone} />
-        </>
-      )}
+      <SettingsSections
+        useMicrophone={useMicrophone}
+        setUseMicrophone={setUseMicrophone}
+        showAudio={showAudio}
+        setShowAudio={setShowAudio}
+        showVideo={showVideo}
+        setShowVideo={setShowVideo}
+      />
 
       {files.map((file) => (
         <ButtonItem

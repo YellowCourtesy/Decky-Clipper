@@ -40,6 +40,9 @@ class Plugin:
     "mic_separate_track": False,  # True: microphone goes to its own audio track
     "audio_bitrate": 128,  # kbps, Opus and AAC
     "audio_codec": "opus",
+    "opus_rate_control": "cvbr",  # opusenc default bitrate-type is constrained-vbr (gst-inspect-1.0 opusenc, 1.24.2)
+    "aac_rate_control": "cbr",    # fdkaacenc default rate-control is cbr
+    "aac_vbr_level": 3,           # fdkaacenc default vbr-preset is medium (3)
   }
   # Audio codecs, each with the encoder elements to try in order. All worked in MKV in Paris's
   # Bazzite probe (2026-12-19). The bundled plugins hold no audio encoders, so on SteamOS these
@@ -54,6 +57,35 @@ class Plugin:
   }
   # Paris's list; opusenc "bitrate" is in bit/s, range 4000-650000 (gst-plugins-base ext/opus/gstopusenc.c)
   AUDIO_BITRATES = (64, 96, 128, 160, 192, 224, 256, 288, 320)
+  # Rate control per encoder element: setting value -> (label, element properties, uses bitrate).
+  # opusenc "bitrate-type": cbr / vbr / constrained-vbr (gst-inspect-1.0 opusenc, GStreamer 1.24.2).
+  # fdkaacenc "rate-control": cbr / vbr, since 1.22; bitrate only applies with cbr
+  # (gstreamer.freedesktop.org/documentation/fdkaac/fdkaacenc.html).
+  # avenc_aac: FFmpeg needs AV_CODEC_FLAG_QSCALE for VBR and gst-libav does not offer that flag
+  # ("could not set property flags to qscale", gst-libav 1.24.2), so it only has a bitrate.
+  AUDIO_RATE_CONTROLS = {
+    "opusenc": {
+      "cvbr": ("Constrained VBR (bitrate is a cap)", "bitrate-type=constrained-vbr", True),
+      "vbr": ("VBR (bitrate is an average)", "bitrate-type=vbr", True),
+      "cbr": ("CBR (always the bitrate)", "bitrate-type=cbr", True),
+    },
+    "fdkaacenc": {
+      "cbr": ("CBR (always the bitrate)", "rate-control=cbr", True),
+      "vbr": ("VBR (quality level)", "rate-control=vbr", False),
+    },
+    "avenc_aac": {
+      "abr": ("Average bitrate (only option)", "", True),
+    },
+  }
+  # fdkaacenc "vbr-preset" nicks 1-5 (fdkaacenc docs). Stereo ranges are twice the per-channel
+  # figures in the FFmpeg wiki Encode/AAC libfdk_aac VBR table.
+  AAC_VBR_LEVELS = {
+    1: ("very-low", "40-64 kbps"),
+    2: ("low", "64-80 kbps"),
+    3: ("medium", "96-112 kbps"),
+    4: ("high", "128-144 kbps"),
+    5: ("very-high", "192-224 kbps"),
+  }
 
 
   def _bundled_plugin_path(self) -> str:
@@ -90,6 +122,12 @@ class Plugin:
       current["audio_bitrate"] = settings["audio_bitrate"]
     if settings.get("audio_codec") in Plugin.AUDIO_CODECS:
       current["audio_codec"] = settings["audio_codec"]
+    if settings.get("opus_rate_control") in Plugin.AUDIO_RATE_CONTROLS["opusenc"]:
+      current["opus_rate_control"] = settings["opus_rate_control"]
+    if settings.get("aac_rate_control") in ("cbr", "vbr"):
+      current["aac_rate_control"] = settings["aac_rate_control"]
+    if settings.get("aac_vbr_level") in Plugin.AAC_VBR_LEVELS:
+      current["aac_vbr_level"] = settings["aac_vbr_level"]
     if "mic_separate_track" in settings:
       current["mic_separate_track"] = bool(settings["mic_separate_track"])
     if "qp" in settings:
@@ -130,8 +168,20 @@ class Plugin:
 
   async def list_audio_codecs(self) -> list[dict]:
     elements = await self._audio_codec_elements()
-    return [{"name": c, "label": i["label"], "available": elements[c] is not None, "bitrate": i["bitrate"]}
-            for c, i in Plugin.AUDIO_CODECS.items()]
+    result = []
+    for c, i in Plugin.AUDIO_CODECS.items():
+      element = elements[c]
+      controls = Plugin.AUDIO_RATE_CONTROLS.get(element, {})
+      result.append({
+        "name": c, "label": i["label"], "available": element is not None, "element": element,
+        "bitrate": i["bitrate"],
+        "rate_controls": [{"name": n, "label": v[0], "bitrate": v[2]} for n, v in controls.items()],
+      })
+    return result
+
+
+  async def list_aac_vbr_levels(self) -> list[dict]:
+    return [{"level": n, "label": f"{n} ({v[1]})"} for n, v in Plugin.AAC_VBR_LEVELS.items()]
 
 
   async def _audio_encoder(self, settings: dict) -> str:
@@ -140,9 +190,21 @@ class Plugin:
     if element is None:
       decky.logger.info(f"Audio codec {codec} not available, using Opus")
       codec, element = "opus", "opusenc"
-    if Plugin.AUDIO_CODECS[codec]["bitrate"]:
-      return f"{element} bitrate={settings['audio_bitrate'] * 1000}"
-    return element
+    if not Plugin.AUDIO_CODECS[codec]["bitrate"]:
+      return element
+    controls = Plugin.AUDIO_RATE_CONTROLS[element]
+    chosen = settings.get(f"{codec}_rate_control")
+    if chosen not in controls:
+      chosen = next(iter(controls))
+    _, props, uses_bitrate = controls[chosen]
+    parts = [element]
+    if props:
+      parts.append(props)
+    if uses_bitrate:
+      parts.append(f"bitrate={settings['audio_bitrate'] * 1000}")
+    elif element == "fdkaacenc":
+      parts.append(f"vbr-preset={Plugin.AAC_VBR_LEVELS[settings['aac_vbr_level']][0]}")
+    return " ".join(parts)
 
 
   # Report which encoders actually work on this system. gst-inspect-1.0 --exists only shows
