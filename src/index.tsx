@@ -30,12 +30,15 @@ type Settings = {
   framerate: number;
   mic_separate_track: boolean;
   audio_bitrate: number;
+  audio_codec: string;
 };
+type AudioCodec = { name: string; label: string; available: boolean; bitrate: boolean };
 type Encoder = { name: string; label: string; available: boolean; beta: boolean };
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSettings = callable<[Partial<Settings>], Settings>("set_settings");
 const listEncoders = callable<[], Encoder[]>("list_encoders");
+const listAudioCodecs = callable<[], AudioCodec[]>("list_audio_codecs");
 
 const RATE_CONTROLS = [
   { data: "cqp", label: "CQP (constant quality)" },
@@ -50,11 +53,13 @@ const FRAMERATES = [30, 40, 50, 60, 70, 80, 90].map((f) => ({ data: f, label: `$
 function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
   const [settings, setLocal] = useState<Settings | null>(null);
   const [encoders, setEncoders] = useState<Encoder[]>([]);
+  const [audioCodecs, setAudioCodecs] = useState<AudioCodec[]>([]);
 
   useEffect(() => {
     (async () => {
       setLocal(await getSettings());
       setEncoders(await listEncoders());
+      setAudioCodecs(await listAudioCodecs());
     })();
   }, []);
 
@@ -64,6 +69,10 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
   };
 
   if (!settings) return null;
+
+  const audioCodecOptions = (audioCodecs.length ? audioCodecs : [{ name: settings.audio_codec, label: settings.audio_codec, available: true, bitrate: true }])
+    .map((c) => ({ data: c.name, label: c.available ? c.label : `${c.label} (not available)` }));
+  const audioHasBitrate = audioCodecs.find((c) => c.name === settings.audio_codec)?.bitrate ?? settings.audio_codec !== "flac";
 
   const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true, beta: false }])
     .map((e) => ({ data: e.name, label: !e.available ? `${e.label} (not available)` : e.beta ? `${e.label} (Beta)` : e.label }));
@@ -78,11 +87,19 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
         onChange={(v) => update({ mic_separate_track: v })}
       />
       <DropdownItem
-        label="Audio bitrate (Opus, stereo)"
-        rgOptions={AUDIO_BITRATES}
-        selectedOption={settings.audio_bitrate}
-        onChange={(o) => update({ audio_bitrate: o.data })}
+        label="Audio codec"
+        rgOptions={audioCodecOptions}
+        selectedOption={settings.audio_codec}
+        onChange={(o) => update({ audio_codec: o.data })}
       />
+      {audioHasBitrate && (
+        <DropdownItem
+          label="Audio bitrate (stereo)"
+          rgOptions={AUDIO_BITRATES}
+          selectedOption={settings.audio_bitrate}
+          onChange={(o) => update({ audio_bitrate: o.data })}
+        />
+      )}
       <DropdownItem
         label="Video encoder"
         rgOptions={encoderOptions}

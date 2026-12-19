@@ -38,7 +38,19 @@ class Plugin:
     "qp": 23,       # used only with cqp
     "framerate": 60,
     "mic_separate_track": False,  # True: microphone goes to its own audio track
-    "audio_bitrate": 128,  # kbps, Opus
+    "audio_bitrate": 128,  # kbps, Opus and AAC
+    "audio_codec": "opus",
+  }
+  # Audio codecs, each with the encoder elements to try in order. All worked in MKV in Paris's
+  # Bazzite probe (2026-12-19). The bundled plugins hold no audio encoders, so on SteamOS these
+  # come from the system and are tested at load like the video encoders.
+  # Bitrate properties, all in bit/s: opusenc "bitrate" (gst-plugins-base ext/opus/gstopusenc.c),
+  # fdkaacenc "bitrate" (gst-plugins-bad ext/fdkaac/gstfdkaacenc.c, default rate-control cbr),
+  # avenc_aac "bitrate" (gst-libav, FFmpeg bit_rate). flacenc is lossless and has no bitrate.
+  AUDIO_CODECS = {
+    "opus": {"label": "Opus", "elements": ("opusenc",), "bitrate": True},
+    "aac":  {"label": "AAC",  "elements": ("fdkaacenc", "avenc_aac"), "bitrate": True},
+    "flac": {"label": "FLAC (lossless)", "elements": ("flacenc",), "bitrate": False},
   }
   # Paris's list; opusenc "bitrate" is in bit/s, range 4000-650000 (gst-plugins-base ext/opus/gstopusenc.c)
   AUDIO_BITRATES = (64, 96, 128, 160, 192, 224, 256, 288, 320)
@@ -76,6 +88,8 @@ class Plugin:
       current["framerate"] = settings["framerate"]
     if settings.get("audio_bitrate") in Plugin.AUDIO_BITRATES:
       current["audio_bitrate"] = settings["audio_bitrate"]
+    if settings.get("audio_codec") in Plugin.AUDIO_CODECS:
+      current["audio_codec"] = settings["audio_codec"]
     if "mic_separate_track" in settings:
       current["mic_separate_track"] = bool(settings["mic_separate_track"])
     if "qp" in settings:
@@ -88,6 +102,48 @@ class Plugin:
 
 
   _encoder_results = None  # cached per plugin load; the test encodes take a few seconds
+  _audio_results = None    # codec name -> working element or None, cached per plugin load
+
+
+  async def _audio_codec_elements(self) -> dict:
+    if Plugin._audio_results is not None:
+      return Plugin._audio_results
+    result = {}
+    for codec, info in Plugin.AUDIO_CODECS.items():
+      result[codec] = None
+      for element in info["elements"]:
+        test = (f"gst-launch-1.0 -q audiotestsrc num-buffers=20 ! audio/x-raw,channels=2,rate=48000 ! "
+                f"audioconvert ! {element} ! matroskamux ! fakesink")
+        try:
+          proc = await asyncio.to_thread(subprocess.run, test, shell=True, env=self._env, capture_output=True, text=True, timeout=20)
+          ok = proc.returncode == 0
+        except Exception as e:
+          decky.logger.error(f"Audio encoder test for {element} failed to run: {e}")
+          ok = False
+        decky.logger.info(f"Audio encoder {element} works: {ok}")
+        if ok:
+          result[codec] = element
+          break
+    Plugin._audio_results = result
+    return result
+
+
+  async def list_audio_codecs(self) -> list[dict]:
+    elements = await self._audio_codec_elements()
+    return [{"name": c, "label": i["label"], "available": elements[c] is not None, "bitrate": i["bitrate"]}
+            for c, i in Plugin.AUDIO_CODECS.items()]
+
+
+  async def _audio_encoder(self, settings: dict) -> str:
+    codec = settings["audio_codec"]
+    element = (await self._audio_codec_elements()).get(codec)
+    if element is None:
+      decky.logger.info(f"Audio codec {codec} not available, using Opus")
+      codec, element = "opus", "opusenc"
+    if Plugin.AUDIO_CODECS[codec]["bitrate"]:
+      return f"{element} bitrate={settings['audio_bitrate'] * 1000}"
+    return element
+
 
   # Report which encoders actually work on this system. gst-inspect-1.0 --exists only shows
   # that an element loads: vulkanh264enc on GStreamer 1.28.9 loads but fails on the first
@@ -154,17 +210,17 @@ class Plugin:
     settings = await self.get_settings()
     envprefix, videopipeline = self._video_pipeline(settings)
     gstreamer = f"{envprefix}gst-launch-1.0 -ve "
-    opus_bps = settings["audio_bitrate"] * 1000
+    audioenc = await self._audio_encoder(settings)
     audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
     if microphone and settings["mic_separate_track"]:
-      # Second audio track: the mic gets its own Opus encoder instead of going through the mixer.
-      # audioconvert/audioresample (gst-plugins-base) turn the PipeWire format into one opusenc accepts.
-      audiosource = audiosource + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! opusenc bitrate={opus_bps} ! mux. "
+      # Second audio track: the mic gets its own encoder instead of going through the mixer.
+      # audioconvert/audioresample (gst-plugins-base) turn the PipeWire format into one the encoder accepts.
+      audiosource = audiosource + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! {audioenc} ! mux. "
     elif microphone:
       audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
     # Force stereo after the mixer: without it the mixer negotiated channels=1 and every file was mono
     # (audiomixer src caps "channels=(int)1" in Paris's 16.11 plugin log)
-    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! opusenc bitrate={opus_bps} ! mux. "
+    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! audioconvert ! {audioenc} ! mux. "
     filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{app_name}.mkv"
     filepath = f"{decky.HOME}/Videos/{filename}"
     filecreation = f"matroskamux name=mux ! filesink 'location={filepath}'"
