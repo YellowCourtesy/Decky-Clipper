@@ -9,6 +9,21 @@ After a clip has been created, it can then be viewed in gamemode from the Decky 
 
 Currently only supports direct screencapture with only one file format, but the plan is to expand the functionality in the future.
 
+## Features
+
+- Records the Gamescope screen and game audio to MKV in `~/Videos`, named with the date, time and game.
+- Optional microphone recording, mixed with the game audio.
+- Built-in player: recordings are listed in the side menu and play in Game Mode.
+- **Video encoder**: H.264 or H.265 through VA-API (bundled GStreamer plugin, works on SteamOS and Bazzite), or H.264 / H.265 through Vulkan (system GStreamer).
+- **Encoder check**: each encoder encodes two test frames when the plugin loads. One that fails is shown as "(not available)"; a working Vulkan encoder is shown as "(Beta)".
+- **Recording settings** button under Start recording opens and hides the microphone and encoding settings.
+- **Rate control**: CQP (constant quality), VBR (variable bitrate) or CBR (constant bitrate).
+- **Bitrate** slider for VBR and CBR (0-50,000 kbps, 0 lets the encoder choose).
+- **QP** slider for CQP (0-51, lower is higher quality).
+- **Frame rate**: 30, 40, 50, 60, 70, 80 or 90 fps. The video is resampled to a fixed frame rate, so files report the right rate.
+- Defaults: H.265 (VA-API), CQP, QP 23, 60 fps. Encoding settings are saved between restarts.
+- The plugin log starts with the plugin, Decky Loader, GStreamer and OS versions.
+
 # Building
 Easiest way to build the project is to open it in VSCode, pressing `Ctrl + Shift + P`, selecting "Tasks: Run Task" and then selecting "build". You will need to have docker running and have the user be of the group `docker`. You can check the `tasks.json` file for what this task corresponds to.
 
