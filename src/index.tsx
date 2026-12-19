@@ -28,6 +28,7 @@ type Settings = {
   bitrate: number;
   qp: number;
   framerate: number;
+  mic_separate_track: boolean;
 };
 type Encoder = { name: string; label: string; available: boolean; beta: boolean };
 
@@ -43,7 +44,7 @@ const RATE_CONTROLS = [
 
 const FRAMERATES = [30, 40, 50, 60, 70, 80, 90].map((f) => ({ data: f, label: `${f} fps` }));
 
-function EncoderSettings() {
+function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
   const [settings, setLocal] = useState<Settings | null>(null);
   const [encoders, setEncoders] = useState<Encoder[]>([]);
 
@@ -66,6 +67,13 @@ function EncoderSettings() {
 
   return (
     <>
+      <ToggleField
+        label="Microphone on separate audio track"
+        description="Track 1: game audio, track 2: microphone"
+        checked={settings.mic_separate_track}
+        disabled={!useMicrophone}
+        onChange={(v) => update({ mic_separate_track: v })}
+      />
       <DropdownItem
         label="Video encoder"
         rgOptions={encoderOptions}
@@ -189,7 +197,7 @@ function Content() {
             checked={useMicrophone}
             onChange={setUseMicrophone}
           />
-          <EncoderSettings />
+          <EncoderSettings useMicrophone={useMicrophone} />
         </>
       )}
 

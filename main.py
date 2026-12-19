@@ -37,6 +37,7 @@ class Plugin:
     "bitrate": 0,   # kbps, 0 = let the encoder pick
     "qp": 23,       # used only with cqp
     "framerate": 60,
+    "mic_separate_track": False,  # True: microphone goes to its own audio track
   }
 
 
@@ -70,6 +71,8 @@ class Plugin:
       current["bitrate"] = max(0, min(200000, int(settings["bitrate"])))
     if settings.get("framerate") in Plugin.FRAMERATES:
       current["framerate"] = settings["framerate"]
+    if "mic_separate_track" in settings:
+      current["mic_separate_track"] = bool(settings["mic_separate_track"])
     if "qp" in settings:
       current["qp"] = max(0, min(51, int(settings["qp"])))
     os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
@@ -147,7 +150,11 @@ class Plugin:
     envprefix, videopipeline = self._video_pipeline(settings)
     gstreamer = f"{envprefix}gst-launch-1.0 -ve "
     audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
-    if microphone:
+    if microphone and settings["mic_separate_track"]:
+      # Second audio track: the mic gets its own Opus encoder instead of going through the mixer.
+      # audioconvert/audioresample (gst-plugins-base) turn the PipeWire format into one opusenc accepts.
+      audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! opusenc ! mux. "
+    elif microphone:
       audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
     audioencode = "audiomixer name=mixer ! opusenc ! mux. "
     filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{app_name}.mkv"

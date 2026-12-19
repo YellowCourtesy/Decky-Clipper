@@ -12,7 +12,7 @@ Currently only supports direct screencapture with only one file format, but the 
 ## Features
 
 - Records the Gamescope screen and game audio to MKV in `~/Videos`, named with the date, time and game.
-- Optional microphone recording, mixed with the game audio.
+- Optional microphone recording, mixed with the game audio or on its own second audio track.
 - Built-in player: recordings are listed in the side menu and play in Game Mode.
 - **Video encoder**: H.264 or H.265 through VA-API (bundled GStreamer plugin, works on SteamOS and Bazzite), or H.264 / H.265 through Vulkan (system GStreamer).
 - **Encoder check**: each encoder encodes two test frames when the plugin loads. One that fails is shown as "(not available)"; a working Vulkan encoder is shown as "(Beta)".
