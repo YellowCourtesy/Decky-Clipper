@@ -3,6 +3,8 @@ import signal
 from datetime import datetime
 import subprocess
 import asyncio
+import json
+import shlex
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 
@@ -13,6 +15,102 @@ class Plugin:
   _process = None
   _env = {**os.environ, "LD_LIBRARY_PATH":"", "XDG_RUNTIME_DIR":"/run/user/1000"}
   _httpd = None
+
+  # Video encoders the user can pick. "bundled" means the element comes from the
+  # GStreamer plugins shipped in the plugin's bin/ folder (built from SteamOS packages),
+  # otherwise the system GStreamer is used.
+  # Element and property names from GStreamer 1.28 sources: sys/va/gstvah264enc.c, gstvah265enc.c
+  # (rate-control cbr/vbr/cqp, bitrate in kbps, qpi/qpp/qpb) and ext/vulkan/vkh264enc.c
+  # (rate-control cqp/cbr/vbr, bitrate in kbps, qp-i/qp-p/qp-b). vulkanh265enc only exists in GStreamer 1.29+.
+  ENCODERS = {
+    "vah264enc":     {"label": "H.264 (VA-API)", "bundled": True,  "upload": "",               "parse": "h264parse", "qp": ("qpi", "qpp", "qpb")},
+    "vah265enc":     {"label": "H.265 (VA-API)", "bundled": True,  "upload": "",               "parse": "h265parse", "qp": ("qpi", "qpp", "qpb")},
+    "vulkanh264enc": {"label": "H.264 (Vulkan)", "bundled": False, "upload": "vulkanupload ! ", "parse": "h264parse", "qp": ("qp-i", "qp-p", "qp-b")},
+    "vulkanh265enc": {"label": "H.265 (Vulkan)", "bundled": False, "upload": "vulkanupload ! ", "parse": "h265parse", "qp": ("qp-i", "qp-p", "qp-b")},
+  }
+  RATE_CONTROLS = ("cqp", "vbr", "cbr")
+  # Steam Deck LCD panel runs 40-60 Hz and OLED up to 90 Hz; the list is Paris's choice (30-90 in steps of 10)
+  FRAMERATES = (30, 40, 50, 60, 70, 80, 90)
+  DEFAULT_SETTINGS = {
+    "encoder": "vah265enc",
+    "rate_control": "cqp",
+    "bitrate": 0,   # kbps, 0 = let the encoder pick
+    "qp": 23,       # used only with cqp
+    "framerate": 60,
+  }
+
+
+  def _bundled_plugin_path(self) -> str:
+    return f"{decky.DECKY_PLUGIN_DIR}/bin/gstreamer-1.0"
+
+
+  def _settings_path(self) -> str:
+    return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "settings.json")
+
+
+  async def get_settings(self) -> dict:
+    settings = dict(Plugin.DEFAULT_SETTINGS)
+    try:
+      with open(self._settings_path()) as f:
+        settings.update(json.load(f))
+    except FileNotFoundError:
+      pass
+    except Exception as e:
+      decky.logger.error(f"Could not read settings: {e}")
+    return settings
+
+
+  async def set_settings(self, settings: dict) -> dict:
+    current = await self.get_settings()
+    if settings.get("encoder") in Plugin.ENCODERS:
+      current["encoder"] = settings["encoder"]
+    if settings.get("rate_control") in Plugin.RATE_CONTROLS:
+      current["rate_control"] = settings["rate_control"]
+    if "bitrate" in settings:
+      current["bitrate"] = max(0, min(200000, int(settings["bitrate"])))
+    if settings.get("framerate") in Plugin.FRAMERATES:
+      current["framerate"] = settings["framerate"]
+    if "qp" in settings:
+      current["qp"] = max(0, min(51, int(settings["qp"])))
+    os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
+    with open(self._settings_path(), "w") as f:
+      json.dump(current, f, indent=2)
+    decky.logger.info(f"Saved settings: {current}")
+    return current
+
+
+  # Report which encoders GStreamer can actually load on this system
+  async def list_encoders(self) -> list[dict]:
+    result = []
+    for name, enc in Plugin.ENCODERS.items():
+      env = dict(self._env)
+      if enc["bundled"]:
+        env["GST_PLUGIN_PATH"] = self._bundled_plugin_path()
+      try:
+        available = (await asyncio.to_thread(subprocess.run, ["gst-inspect-1.0", "--exists", name], env=env, capture_output=True, timeout=20)).returncode == 0
+      except Exception as e:
+        decky.logger.error(f"gst-inspect-1.0 failed for {name}: {e}")
+        available = False
+      decky.logger.info(f"Encoder {name} available: {available}")
+      result.append({"name": name, "label": enc["label"], "available": available, "beta": not enc["bundled"]})
+    return result
+
+
+  def _video_pipeline(self, settings: dict) -> tuple[str, str]:
+    enc = Plugin.ENCODERS[settings["encoder"]]
+    rc = settings["rate_control"]
+    props = [f"rate-control={rc}"]
+    if rc == "cqp":
+      qp = settings["qp"]
+      props += [f"{prop}={qp}" for prop in enc["qp"]]
+    elif settings["bitrate"] > 0:
+      props.append(f"bitrate={settings['bitrate']}")
+    prefix = f"GST_PLUGIN_PATH={shlex.quote(self._bundled_plugin_path())} " if enc["bundled"] else ""
+    video = ("pipewiresrc do-timestamp=true target-object=gamescope client-name=Video-capture keepalive-time=50 ! queue ! "
+             # videorate gives the encoder a fixed framerate; gamescope's stream reports framerate=0/1 (variable)
+             f"videorate ! video/x-raw,format=NV12,framerate={settings['framerate']}/1 ! "
+             f"{enc['upload']}{settings['encoder']} {' '.join(props)} ! {enc['parse']} ! mux. ")
+    return prefix, video
 
 
   async def start_file_server(self):
@@ -32,8 +130,9 @@ class Plugin:
   # Record the gamescope pipewire node
   async def start_record(self, app_name: str, microphone: bool):
     # Generate a gstreamer pipeline
-    gstreamer = "gst-launch-1.0 -ve "
-    videopipeline = "pipewiresrc do-timestamp=true target-object=gamescope client-name=Video-capture keepalive-time=50 ! queue ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc ! h264parse ! mux. "
+    settings = await self.get_settings()
+    envprefix, videopipeline = self._video_pipeline(settings)
+    gstreamer = f"{envprefix}gst-launch-1.0 -ve "
     audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
     if microphone:
       audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
@@ -98,9 +197,21 @@ class Plugin:
 
   # Asyncio-compatible long-running code, executed in a task when the plugin is loaded
   async def _main(self):
+    # Version lines first, so every log points to one build (DECKY_* names from decky.pyi)
+    decky.logger.info(f"Decky-Clipper {decky.DECKY_PLUGIN_VERSION}, Decky Loader {decky.DECKY_VERSION}")
+    for cmd in (["gst-launch-1.0", "--version"], ["sh", "-c", ". /etc/os-release && echo \"$PRETTY_NAME\""]):
+      try:
+        out = subprocess.check_output(cmd, env=self._env, text=True, stderr=subprocess.STDOUT).strip().splitlines()
+        decky.logger.info(" / ".join(out))
+      except Exception as e:
+        decky.logger.info(f"{cmd[0]} version unknown: {e}")
     decky.logger.info("Plugin loaded!")
-    decky.logger.info("Device variant: " + subprocess.check_output(["atomupd-manager", "tracked-variant"], text=True).rstrip())
-    decky.logger.info("Release branch: " + subprocess.check_output(["atomupd-manager", "tracked-branch"], text=True).rstrip())
+    # atomupd-manager only exists on SteamOS; Bazzite and other distros don't have it
+    for arg, label in (("tracked-variant", "Device variant"), ("tracked-branch", "Release branch")):
+      try:
+        decky.logger.info(f"{label}: " + subprocess.check_output(["atomupd-manager", arg], text=True).rstrip())
+      except Exception:
+        pass
 
   # Function called first during the unload process, utilize this to handle your plugin being stopped, but not
   # completely removed
