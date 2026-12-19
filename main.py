@@ -79,20 +79,33 @@ class Plugin:
     return current
 
 
-  # Report which encoders GStreamer can actually load on this system
+  _encoder_results = None  # cached per plugin load; the test encodes take a few seconds
+
+  # Report which encoders actually work on this system. gst-inspect-1.0 --exists only shows
+  # that an element loads: vulkanh264enc on GStreamer 1.28.9 loads but fails on the first
+  # frame ("Encode frame error", Paris's Bazzite log 2026-12-18). So encode 2 test frames.
   async def list_encoders(self) -> list[dict]:
+    if Plugin._encoder_results is not None:
+      return Plugin._encoder_results
     result = []
     for name, enc in Plugin.ENCODERS.items():
       env = dict(self._env)
       if enc["bundled"]:
         env["GST_PLUGIN_PATH"] = self._bundled_plugin_path()
+      # 256x256 is inside both encoders' supported range (128-4096, from the vulkanencoder caps log)
+      test = (f"gst-launch-1.0 -q videotestsrc num-buffers=2 ! video/x-raw,format=NV12,width=256,height=256,framerate=30/1 ! "
+              f"{enc['upload']}{name} ! {enc['parse']} ! fakesink")
       try:
-        available = (await asyncio.to_thread(subprocess.run, ["gst-inspect-1.0", "--exists", name], env=env, capture_output=True, timeout=20)).returncode == 0
+        proc = await asyncio.to_thread(subprocess.run, test, shell=True, env=env, capture_output=True, text=True, timeout=20)
+        available = proc.returncode == 0
+        if not available:
+          decky.logger.info(f"Encoder {name} test failed (exit {proc.returncode}): {(proc.stdout + proc.stderr).strip()[-500:]}")
       except Exception as e:
-        decky.logger.error(f"gst-inspect-1.0 failed for {name}: {e}")
+        decky.logger.error(f"Encoder test for {name} failed to run: {e}")
         available = False
-      decky.logger.info(f"Encoder {name} available: {available}")
+      decky.logger.info(f"Encoder {name} works: {available}")
       result.append({"name": name, "label": enc["label"], "available": available, "beta": not enc["bundled"]})
+    Plugin._encoder_results = result
     return result
 
 
