@@ -1,9 +1,7 @@
 name: Build Testing
 
+# Starts only by hand (Actions > Build Testing > Run workflow), per CLAUDE.md
 on:
-  push:
-    branches:
-      - Testing
   workflow_dispatch:
 
 jobs:

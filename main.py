@@ -19,6 +19,9 @@ class Plugin:
   # Video encoders the user can pick. "bundled" means the element comes from the
   # GStreamer plugins shipped in the plugin's bin/ folder (built from SteamOS packages),
   # otherwise the system GStreamer is used.
+  # Element and property names from GStreamer 1.28 sources: sys/va/gstvah264enc.c, gstvah265enc.c
+  # (rate-control cbr/vbr/cqp, bitrate in kbps, qpi/qpp/qpb) and ext/vulkan/vkh264enc.c
+  # (rate-control cqp/cbr/vbr, bitrate in kbps, qp-i/qp-p/qp-b). vulkanh265enc only exists in GStreamer 1.29+.
   ENCODERS = {
     "vah264enc":     {"label": "H.264 (VA-API)", "bundled": True,  "upload": "",               "parse": "h264parse", "qp": ("qpi", "qpp", "qpb")},
     "vah265enc":     {"label": "H.265 (VA-API)", "bundled": True,  "upload": "",               "parse": "h265parse", "qp": ("qpi", "qpp", "qpb")},
@@ -187,9 +190,21 @@ class Plugin:
 
   # Asyncio-compatible long-running code, executed in a task when the plugin is loaded
   async def _main(self):
+    # Version lines first, so every log points to one build (DECKY_* names from decky.pyi)
+    decky.logger.info(f"Decky-Clipper {decky.DECKY_PLUGIN_VERSION}, Decky Loader {decky.DECKY_VERSION}")
+    for cmd in (["gst-launch-1.0", "--version"], ["sh", "-c", ". /etc/os-release && echo \"$PRETTY_NAME\""]):
+      try:
+        out = subprocess.check_output(cmd, env=self._env, text=True, stderr=subprocess.STDOUT).strip().splitlines()
+        decky.logger.info(" / ".join(out))
+      except Exception as e:
+        decky.logger.info(f"{cmd[0]} version unknown: {e}")
     decky.logger.info("Plugin loaded!")
-    decky.logger.info("Device variant: " + subprocess.check_output(["atomupd-manager", "tracked-variant"], text=True).rstrip())
-    decky.logger.info("Release branch: " + subprocess.check_output(["atomupd-manager", "tracked-branch"], text=True).rstrip())
+    # atomupd-manager only exists on SteamOS; Bazzite and other distros don't have it
+    for arg, label in (("tracked-variant", "Device variant"), ("tracked-branch", "Release branch")):
+      try:
+        decky.logger.info(f"{label}: " + subprocess.check_output(["atomupd-manager", arg], text=True).rstrip())
+      except Exception:
+        pass
 
   # Function called first during the unload process, utilize this to handle your plugin being stopped, but not
   # completely removed
