@@ -62,7 +62,7 @@ function EncoderSettings() {
   if (!settings) return null;
 
   const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true, beta: false }])
-    .map((e) => ({ data: e.name, label: e.beta ? `${e.label} (Beta)` : e.available ? e.label : `${e.label} (not available)` }));
+    .map((e) => ({ data: e.name, label: !e.available ? `${e.label} (not available)` : e.beta ? `${e.label} (Beta)` : e.label }));
 
   return (
     <>
