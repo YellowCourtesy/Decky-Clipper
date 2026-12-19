@@ -212,15 +212,19 @@ class Plugin:
     gstreamer = f"{envprefix}gst-launch-1.0 -ve "
     audioenc = await self._audio_encoder(settings)
     audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
+    # Fixed 48 kHz stereo before every encoder. Without a rate, fdkaacenc let the chain negotiate
+    # 8000 Hz and the AAC track was silent (Paris's test file 2026-12-18_21-44-12, ffprobe sample_rate=8000).
+    # Without channels=2 the mixer negotiated mono (audiomixer src caps "channels=(int)1" in the 16.11 log).
+    audiocaps = "audioconvert ! audioresample ! audio/x-raw,rate=48000"
+    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! {audiocaps},channels=2 ! {audioenc} ! mux. "
     if microphone and settings["mic_separate_track"]:
-      # Second audio track: the mic gets its own encoder instead of going through the mixer.
-      # audioconvert/audioresample (gst-plugins-base) turn the PipeWire format into one the encoder accepts.
-      audiosource = audiosource + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audioconvert ! audioresample ! {audioenc} ! mux. "
+      # The mic gets its own encoder instead of going through the mixer; it stays mono.
+      # matroskamux numbers tracks in the order the branches appear in the pipeline text (tested with
+      # gst-launch 1.24: explicit pad names audio_0/audio_1 did not change it), so this branch goes after
+      # the game audio: track 1 game audio, track 2 microphone.
+      audioencode = audioencode + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! {audiocaps} ! {audioenc} ! mux. "
     elif microphone:
       audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
-    # Force stereo after the mixer: without it the mixer negotiated channels=1 and every file was mono
-    # (audiomixer src caps "channels=(int)1" in Paris's 16.11 plugin log)
-    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! audioconvert ! {audioenc} ! mux. "
     filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{app_name}.mkv"
     filepath = f"{decky.HOME}/Videos/{filename}"
     filecreation = f"matroskamux name=mux ! filesink 'location={filepath}'"
