@@ -27,18 +27,21 @@ type Settings = {
   rate_control: string;
   bitrate: number;
   qp: number;
+  framerate: number;
 };
-type Encoder = { name: string; label: string; available: boolean };
+type Encoder = { name: string; label: string; available: boolean; beta: boolean };
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSettings = callable<[Partial<Settings>], Settings>("set_settings");
 const listEncoders = callable<[], Encoder[]>("list_encoders");
 
 const RATE_CONTROLS = [
+  { data: "cqp", label: "CQP (constant quality)" },
   { data: "vbr", label: "VBR (variable bitrate)" },
   { data: "cbr", label: "CBR (constant bitrate)" },
-  { data: "cqp", label: "CQP (constant quality)" },
 ];
+
+const FRAMERATES = [30, 40, 50, 60, 70, 80, 90].map((f) => ({ data: f, label: `${f} fps` }));
 
 function EncoderSettings() {
   const [settings, setLocal] = useState<Settings | null>(null);
@@ -58,8 +61,8 @@ function EncoderSettings() {
 
   if (!settings) return null;
 
-  const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true }])
-    .map((e) => ({ data: e.name, label: e.available ? e.label : `${e.label} (not available)` }));
+  const encoderOptions = (encoders.length ? encoders : [{ name: settings.encoder, label: settings.encoder, available: true, beta: false }])
+    .map((e) => ({ data: e.name, label: e.beta ? `${e.label} (Beta)` : e.available ? e.label : `${e.label} (not available)` }));
 
   return (
     <>
@@ -68,6 +71,12 @@ function EncoderSettings() {
         rgOptions={encoderOptions}
         selectedOption={settings.encoder}
         onChange={(o) => update({ encoder: o.data })}
+      />
+      <DropdownItem
+        label="Frame rate"
+        rgOptions={FRAMERATES}
+        selectedOption={settings.framerate}
+        onChange={(o) => update({ framerate: o.data })}
       />
       <DropdownItem
         label="Rate control"

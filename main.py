@@ -28,12 +28,15 @@ class Plugin:
     "vulkanh264enc": {"label": "H.264 (Vulkan)", "bundled": False, "upload": "vulkanupload ! ", "parse": "h264parse", "qp": ("qp-i", "qp-p", "qp-b")},
     "vulkanh265enc": {"label": "H.265 (Vulkan)", "bundled": False, "upload": "vulkanupload ! ", "parse": "h265parse", "qp": ("qp-i", "qp-p", "qp-b")},
   }
-  RATE_CONTROLS = ("cbr", "vbr", "cqp")
+  RATE_CONTROLS = ("cqp", "vbr", "cbr")
+  # Steam Deck LCD panel runs 40-60 Hz and OLED up to 90 Hz; the list is Paris's choice (30-90 in steps of 10)
+  FRAMERATES = (30, 40, 50, 60, 70, 80, 90)
   DEFAULT_SETTINGS = {
-    "encoder": "vah264enc",
-    "rate_control": "vbr",
+    "encoder": "vah265enc",
+    "rate_control": "cqp",
     "bitrate": 0,   # kbps, 0 = let the encoder pick
     "qp": 23,       # used only with cqp
+    "framerate": 60,
   }
 
 
@@ -65,6 +68,8 @@ class Plugin:
       current["rate_control"] = settings["rate_control"]
     if "bitrate" in settings:
       current["bitrate"] = max(0, min(200000, int(settings["bitrate"])))
+    if settings.get("framerate") in Plugin.FRAMERATES:
+      current["framerate"] = settings["framerate"]
     if "qp" in settings:
       current["qp"] = max(0, min(51, int(settings["qp"])))
     os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
@@ -87,7 +92,7 @@ class Plugin:
         decky.logger.error(f"gst-inspect-1.0 failed for {name}: {e}")
         available = False
       decky.logger.info(f"Encoder {name} available: {available}")
-      result.append({"name": name, "label": enc["label"], "available": available})
+      result.append({"name": name, "label": enc["label"], "available": available, "beta": not enc["bundled"]})
     return result
 
 
@@ -101,7 +106,9 @@ class Plugin:
     elif settings["bitrate"] > 0:
       props.append(f"bitrate={settings['bitrate']}")
     prefix = f"GST_PLUGIN_PATH={shlex.quote(self._bundled_plugin_path())} " if enc["bundled"] else ""
-    video = ("pipewiresrc do-timestamp=true target-object=gamescope client-name=Video-capture keepalive-time=50 ! queue ! video/x-raw,format=NV12 ! "
+    video = ("pipewiresrc do-timestamp=true target-object=gamescope client-name=Video-capture keepalive-time=50 ! queue ! "
+             # videorate gives the encoder a fixed framerate; gamescope's stream reports framerate=0/1 (variable)
+             f"videorate ! video/x-raw,format=NV12,framerate={settings['framerate']}/1 ! "
              f"{enc['upload']}{settings['encoder']} {' '.join(props)} ! {enc['parse']} ! mux. ")
     return prefix, video
 
