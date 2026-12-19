@@ -114,6 +114,7 @@ function EncoderSettings() {
 function Content() {
   const [isRecording, setIsRecording] = useState(false);
   const [useMicrophone, setUseMicrophone] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   // const files = ["testfile.mkv"];
   const focusRef = useRef<HTMLDivElement>(null);
@@ -173,13 +174,24 @@ function Content() {
         </ButtonItem>
       </div>
 
-      <ToggleField
-        label="Record microphone"
-        checked={useMicrophone}
-        onChange={setUseMicrophone}
-      />
+      <ButtonItem
+        layout="below"
+        bottomSeparator={showSettings ? "none" : "standard"}
+        onClick={() => setShowSettings(!showSettings)}
+      >
+        {showSettings ? "Hide recording settings ▲" : "Recording settings ▼"}
+      </ButtonItem>
 
-      <EncoderSettings />
+      {showSettings && (
+        <>
+          <ToggleField
+            label="Record microphone"
+            checked={useMicrophone}
+            onChange={setUseMicrophone}
+          />
+          <EncoderSettings />
+        </>
+      )}
 
       {files.map((file) => (
         <ButtonItem
