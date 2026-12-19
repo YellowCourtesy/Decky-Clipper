@@ -145,10 +145,17 @@ function EncoderSettings({ useMicrophone }: { useMicrophone: boolean }) {
   );
 }
 
+// Kept outside the component: the side panel content is unmounted and mounted again when a
+// dropdown's popup opens and closes, which reset component state (settings section closed,
+// microphone toggle off). Module variables live as long as the plugin is loaded.
+const panelState = { useMicrophone: false, showSettings: false };
+
 function Content() {
   const [isRecording, setIsRecording] = useState(false);
-  const [useMicrophone, setUseMicrophone] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [useMicrophone, setUseMicrophoneState] = useState(panelState.useMicrophone);
+  const [showSettings, setShowSettingsState] = useState(panelState.showSettings);
+  const setUseMicrophone = (v: boolean) => { panelState.useMicrophone = v; setUseMicrophoneState(v); };
+  const setShowSettings = (v: boolean) => { panelState.showSettings = v; setShowSettingsState(v); };
   const [files, setFiles] = useState<string[]>([]);
   // const files = ["testfile.mkv"];
   const focusRef = useRef<HTMLDivElement>(null);
@@ -172,7 +179,11 @@ function Content() {
       setIsRecording(await checkRecordingState());
       setFiles(await listFiles());
     })();
-    focusRef.current?.querySelector<HTMLElement>('button, [role="button"], [tabindex="0"]')?.focus();
+    // Only jump to "Start recording" when the settings section is closed, so returning from a
+    // dropdown doesn't move focus away from the settings
+    if (!panelState.showSettings) {
+      focusRef.current?.querySelector<HTMLElement>('button, [role="button"], [tabindex="0"]')?.focus();
+    }
   }, []);
 
   const playVideo = async (file: string) => {
