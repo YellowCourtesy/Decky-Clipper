@@ -62,7 +62,7 @@ function EncoderSettings() {
     .map((e) => ({ data: e.name, label: e.available ? e.label : `${e.label} (not available)` }));
 
   return (
-    <PanelSection title="Encoding">
+    <>
       <DropdownItem
         label="Video encoder"
         rgOptions={encoderOptions}
@@ -98,7 +98,7 @@ function EncoderSettings() {
           onChange={(v) => update({ bitrate: v })}
         />
       )}
-    </PanelSection>
+    </>
   );
 }
 
@@ -153,7 +153,6 @@ function Content() {
   };
 
   return (
-    <>
     <PanelSection>
       <div ref={focusRef}>
         <ButtonItem
@@ -171,6 +170,8 @@ function Content() {
         onChange={setUseMicrophone}
       />
 
+      <EncoderSettings />
+
       {files.map((file) => (
         <ButtonItem
           key={file}
@@ -182,8 +183,6 @@ function Content() {
         </ButtonItem>
       ))}
     </PanelSection>
-    <EncoderSettings />
-    </>
   );
 }
 

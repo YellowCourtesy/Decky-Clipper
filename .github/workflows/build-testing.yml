@@ -35,11 +35,19 @@ jobs:
         run: |
           unzip -l out/Decky-Clipper.zip | grep -E "libgstva\.so" || { echo "libgstva.so missing from the zip"; exit 1; }
 
+      # GitHub always zips artifacts, so upload the extracted plugin folder.
+      # The downloaded artifact zip then has Decky-Clipper/ at its root and
+      # installs directly in Decky.
+      - name: Extract plugin for artifact
+        run: |
+          mkdir -p out/artifact
+          unzip -q out/Decky-Clipper.zip -d out/artifact
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: Decky-Clipper-testing
-          path: out/Decky-Clipper.zip
+          path: out/artifact/
 
       - name: Publish rolling pre-release
         env:
