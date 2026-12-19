@@ -12,17 +12,19 @@ Currently only supports direct screencapture with only one file format, but the 
 ## Features
 
 - Records the Gamescope screen and game audio to MKV in `~/Videos`, named with the date, time and game.
-- Optional microphone recording, mixed with the game audio.
 - Built-in player: recordings are listed in the side menu and play in Game Mode.
-- **Video encoder**: H.264 or H.265 through VA-API (bundled GStreamer plugin, works on SteamOS and Bazzite), or H.264 / H.265 through Vulkan (system GStreamer).
-- **Encoder check**: a VA-API encoder that GStreamer can't load is shown as "(not available)"; Vulkan encoders are shown as "(Beta)".
-- Microphone and encoding settings sit directly under Start recording.
-- **Rate control**: CQP (constant quality), VBR (variable bitrate) or CBR (constant bitrate).
-- **Bitrate** slider for VBR and CBR (0-50,000 kbps, 0 lets the encoder choose).
-- **QP** slider for CQP (0-51, lower is higher quality).
-- **Frame rate**: 30, 40, 50, 60, 70, 80 or 90 fps. The video is resampled to a fixed frame rate, so files report the right rate.
-- Defaults: H.265 (VA-API), CQP, QP 23, 60 fps. Encoding settings are saved between restarts.
+- Microphone and encoding settings sit directly under Start recording. Encoding settings are saved between restarts.
 - The plugin log starts with the plugin, Decky Loader, GStreamer and OS versions.
+- **Audio**
+  - **Microphone**: optional, mixed with the game audio.
+- **Video**
+  - **Encoder**: H.264 or H.265 through VA-API (bundled GStreamer plugin, works on SteamOS and Bazzite), or H.264 / H.265 through Vulkan (system GStreamer).
+  - **Encoder check**: a VA-API encoder that GStreamer can't load is shown as "(not available)"; Vulkan encoders are shown as "(Beta)".
+  - **Frame rate**: 30, 40, 50, 60, 70, 80 or 90 fps. The video is resampled to a fixed frame rate, so files report the right rate.
+  - **Rate control**: CQP (constant quality), VBR (variable bitrate) or CBR (constant bitrate).
+  - **QP** slider for CQP (0-51, lower is higher quality).
+  - **Bitrate** slider for VBR and CBR (0-50,000 kbps, 0 lets the encoder choose).
+  - Defaults: H.265 (VA-API), CQP, QP 23, 60 fps.
 
 # Building
 Easiest way to build the project is to open it in VSCode, pressing `Ctrl + Shift + P`, selecting "Tasks: Run Task" and then selecting "build". You will need to have docker running and have the user be of the group `docker`. You can check the `tasks.json` file for what this task corresponds to.
