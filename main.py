@@ -273,25 +273,33 @@ class Plugin:
     envprefix, videopipeline = self._video_pipeline(settings)
     gstreamer = f"{envprefix}gst-launch-1.0 -ve "
     audioenc = await self._audio_encoder(settings)
-    audiosource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
+    gamesource = "pipewiresrc do-timestamp=true stream-properties=props,stream.capture.sink=true client-name=Speaker-capture ! queue ! audio/x-raw,channels=2 ! "
+    micsource = "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! "
     # Fixed 48 kHz stereo before every encoder. Without a rate, fdkaacenc let the chain negotiate
     # 8000 Hz and the AAC track was silent (Paris's test file 2026-12-18_21-44-12, ffprobe sample_rate=8000).
     # Without channels=2 the mixer negotiated mono (audiomixer src caps "channels=(int)1" in the 16.11 log).
     audiocaps = "audioconvert ! audioresample ! audio/x-raw,rate=48000"
-    audioencode = f"audiomixer name=mixer ! audio/x-raw,channels=2 ! {audiocaps},channels=2 ! {audioenc} ! mux. "
-    if microphone and settings["mic_separate_track"]:
-      # The mic gets its own encoder instead of going through the mixer; it stays mono.
-      # matroskamux numbers tracks in the order the branches appear in the pipeline text (tested with
-      # gst-launch 1.24: explicit pad names audio_0/audio_1 did not change it), so this branch goes after
-      # the game audio: track 1 game audio, track 2 microphone.
-      audioencode = audioencode + f"pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! {audiocaps} ! {audioenc} ! mux. "
-    elif microphone:
-      audiosource = audiosource + "pipewiresrc do-timestamp=true client-name=Microphone-capture ! queue ! audio/x-raw,channels=2 ! mixer. "
+    if microphone and not settings["mic_separate_track"]:
+      # Game audio and mic mixed into one track. audiomixer "latency": "Additional latency in live mode
+      # to allow upstream to take longer to produce buffers" (gst-inspect-1.0 audiomixer, default 0).
+      # With 0, buffers that pipewiresrc delivers late are dropped: Paris's 2026-12-21_09-58-09 recording
+      # had 82 gaps of 5-40 ms in loud passages. 100 ms gives late buffers time to arrive.
+      audiopipeline = (f"{gamesource}mixer. {micsource}audio/x-raw,channels=2 ! mixer. "
+                       f"audiomixer name=mixer latency=100000000 ! audio/x-raw,channels=2 ! {audiocaps},channels=2 ! {audioenc} ! mux. ")
+    else:
+      # One source per track needs no mixer, so nothing can be dropped for arriving late.
+      audiopipeline = f"{gamesource}{audiocaps},channels=2 ! {audioenc} ! mux. "
+      if microphone:
+        # The mic gets its own encoder; it stays mono.
+        # matroskamux numbers tracks in the order the branches appear in the pipeline text (tested with
+        # gst-launch 1.24: explicit pad names audio_0/audio_1 did not change it), so this branch goes after
+        # the game audio: track 1 game audio, track 2 microphone.
+        audiopipeline += f"{micsource}{audiocaps} ! {audioenc} ! mux. "
     filename = f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{app_name}.mkv"
     filepath = f"{decky.HOME}/Videos/{filename}"
     filecreation = f"matroskamux name=mux ! filesink 'location={filepath}'"
 
-    pipeline = f"{gstreamer}{videopipeline}{audiosource}{audioencode}{filecreation}"
+    pipeline = f"{gstreamer}{videopipeline}{audiopipeline}{filecreation}"
 
     decky.logger.info("Running pipeline: " + pipeline)
     Plugin._process = (subprocess.Popen(pipeline, shell=True, env=self._env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True), filepath)
