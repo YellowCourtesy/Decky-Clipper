@@ -283,9 +283,11 @@ class Plugin:
       # Game audio and mic mixed into one track. audiomixer "latency": "Additional latency in live mode
       # to allow upstream to take longer to produce buffers" (gst-inspect-1.0 audiomixer, default 0).
       # With 0, buffers that pipewiresrc delivers late are dropped: Paris's 2026-12-21_09-58-09 recording
-      # had 82 gaps of 5-40 ms in loud passages. 100 ms gives late buffers time to arrive.
+      # (mic off, so the mixer had one input) had a 20-40 ms gap every 75 ms for the whole recording,
+      # which points to PipeWire handing over audio in 75 ms bursts. PipeWire's quantum can go up to
+      # 8192 samples (170 ms at 48 kHz), so 250 ms covers it. This delays processing, not timestamps.
       audiopipeline = (f"{gamesource}mixer. {micsource}audio/x-raw,channels=2 ! mixer. "
-                       f"audiomixer name=mixer latency=100000000 ! audio/x-raw,channels=2 ! {audiocaps},channels=2 ! {audioenc} ! mux. ")
+                       f"audiomixer name=mixer latency=250000000 ! audio/x-raw,channels=2 ! {audiocaps},channels=2 ! {audioenc} ! mux. ")
     else:
       # One source per track needs no mixer, so nothing can be dropped for arriving late.
       audiopipeline = f"{gamesource}{audiocaps},channels=2 ! {audioenc} ! mux. "
